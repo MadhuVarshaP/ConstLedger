@@ -3,8 +3,11 @@
 import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { useWallet } from "@/hooks/use-wallet"
 
 export default function Settings() {
+  const { account, isConnected, disconnect } = useWallet()
+
   return (
     <div className="p-8 space-y-8">
       <header>
@@ -17,10 +20,21 @@ export default function Settings() {
 
         <div>
           <label className="block text-sm font-medium text-foreground mb-2">Connected Wallet</label>
-          <div className="flex gap-4">
-            <Input value="0xA1B2…C3D4" disabled className="bg-muted/50 font-mono" />
-            <Button variant="outline">Disconnect</Button>
-          </div>
+          {isConnected && account ? (
+            <div className="flex gap-4">
+              <Input value={account} disabled className="bg-muted/50 font-mono" />
+              <Button variant="outline" onClick={disconnect}>
+                Disconnect
+              </Button>
+            </div>
+          ) : (
+            <div className="flex gap-4">
+              <Input value="Not connected" disabled className="bg-muted/50" />
+              <Button variant="outline" disabled>
+                Disconnect
+              </Button>
+            </div>
+          )}
         </div>
       </Card>
 
