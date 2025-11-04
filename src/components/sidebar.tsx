@@ -25,7 +25,7 @@ export default function Sidebar({ currentPage, onNavigate }: SidebarProps) {
   return (
     <aside className="w-64 border-r border-border bg-sidebar">
       <div className="p-6 border-b border-sidebar-border">
-        <h1 className="text-2xl font-bold text-sidebar-foreground">ConstLedger</h1>
+        <h1 className="text-2xl font-bold text-sidebar-foreground">Ledger</h1>
         <p className="text-xs text-muted-foreground mt-1">Smart Contracts</p>
       </div>
 

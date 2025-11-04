@@ -3,7 +3,7 @@
 import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { useWallet } from "@/hooks/use-wallet"
+import { useWallet } from "@/contexts/wallet-context"
 
 export default function Settings() {
   const { account, isConnected, disconnect } = useWallet()
