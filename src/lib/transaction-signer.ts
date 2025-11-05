@@ -1,7 +1,7 @@
 /**
  * Transaction Signing Helper
  * Uses Stargazer for wallet connection and backend API for transaction construction
- * 
+ *
  * Flow:
  * 1. Stargazer: Wallet connection & signature of contract hash (metadata) - optional
  * 2. Backend API: Constructs and sends real transaction using constellation-transaction.ts
@@ -15,55 +15,114 @@
 export async function signContractHashWithStargazer(
   provider: unknown,
   contractHash: string,
-  message?: string
-): Promise<{ signature: string; message: string }> {
-  const messageToSign = message || `Contract Hash: ${contractHash}`
-  
+  message?: string,
+  userAddress?: string
+): Promise<{ signature: string; message: string; address: string }> {
+  const messageToSign = message || `Contract Hash: ${contractHash}`;
+
   // Try different signing methods that Stargazer might support
-  const providerRequest = (provider as { request: (params: unknown) => Promise<string> }).request
-  
+  const providerRequest = (
+    provider as { request: (params: unknown) => Promise<string> }
+  ).request;
+
+  // Always get the active account from Stargazer to ensure it matches
+  // Stargazer requires the address to match the currently active account
+  let address: string;
   try {
-    // Method 1: Try dag_signMessage with proper format
+    const accounts = await (
+      provider as { request: (params: unknown) => Promise<string[]> }
+    ).request({ method: "dag_accounts" });
+    if (accounts && accounts.length > 0) {
+      address = accounts[0];
+    } else {
+      throw new Error("No accounts found in Stargazer wallet");
+    }
+  } catch (error) {
+    console.error("Failed to get accounts from Stargazer:", error);
+    throw new Error(
+      `Failed to get active account from Stargazer wallet: ${
+        error instanceof Error ? error.message : "Unknown error"
+      }`
+    );
+  }
+
+  // Verify the address matches if one was provided
+  if (userAddress && userAddress.toLowerCase() !== address.toLowerCase()) {
+    console.warn(
+      `Warning: Provided address (${userAddress}) does not match active Stargazer account (${address}). Using active account.`
+    );
+  }
+
+  try {
+    // Method 1: Try dag_signMessage with Stargazer format: [address, base64EncodedMessage]
+    // According to Stargazer docs: dag_signMessage expects [userAddress, signatureRequestEncoded]
+    const signatureRequest = {
+      content: messageToSign,
+      metadata: {
+        contractHash: contractHash,
+        timestamp: new Date().toISOString(),
+      },
+    };
+
+    // Encode the signature request as Base64
+    const signatureRequestEncoded =
+      typeof window !== "undefined"
+        ? window.btoa(JSON.stringify(signatureRequest))
+        : Buffer.from(JSON.stringify(signatureRequest)).toString("base64");
+
+    console.log("Signing message with Stargazer:", {
+      address,
+      message: messageToSign,
+      contractHash,
+    });
+
     const signature = await providerRequest({
       method: "dag_signMessage",
-      params: {
-        message: messageToSign,
-      },
-    })
+      params: [address, signatureRequestEncoded],
+    });
 
+    console.log("Message signed successfully with Stargazer");
     return {
       signature,
       message: messageToSign,
-    }
+      address,
+    };
   } catch (error) {
-    // Method 2: Try with array params
+    console.error(
+      "Failed to sign with dag_signMessage (base64 format):",
+      error
+    );
+    // Method 2: Try with just the message (simpler format)
     try {
+      console.log("Trying alternative signing method (plain message)...");
       const signature = await providerRequest({
         method: "dag_signMessage",
-        params: [messageToSign],
-      })
-      return { signature, message: messageToSign }
-    } catch {
-      // Method 3: Try personal_sign format
+        params: [address, messageToSign],
+      });
+      console.log("Message signed successfully with plain message format");
+      return { signature, message: messageToSign, address };
+    } catch (error2) {
+      console.error("Failed to sign with plain message format:", error2);
+      // Method 3: Try personal_sign format (Ethereum-style)
       try {
-        const accounts = await (provider as { request: (params: unknown) => Promise<string[]> }).request({ method: "dag_accounts" })
-        if (accounts && accounts.length > 0) {
-          const signature = await providerRequest({
-            method: "personal_sign",
-            params: [messageToSign, accounts[0]],
-          })
-          return { signature, message: messageToSign }
-        }
-      } catch {
-        // If all methods fail, throw error
+        console.log("Trying personal_sign format...");
+        const signature = await providerRequest({
+          method: "personal_sign",
+          params: [messageToSign, address],
+        });
+        console.log("Message signed successfully with personal_sign format");
+        return { signature, message: messageToSign, address };
+      } catch (error3) {
+        console.error("All signing methods failed:", { error, error2, error3 });
+        // If all methods fail, throw error with details
         throw new Error(
-          `Stargazer wallet does not support message signing. Error: ${error instanceof Error ? error.message : "Unknown error"}`
-        )
+          `Stargazer wallet does not support message signing. Error: ${
+            error instanceof Error ? error.message : "Unknown error"
+          }`
+        );
       }
     }
   }
-  
-  throw new Error("Failed to sign message with Stargazer")
 }
 
 /**
@@ -73,45 +132,69 @@ export async function signContractHashWithStargazer(
  */
 export async function sendTransactionViaStargazer(
   provider: unknown,
+  source: string,
   receiver: string,
   contractHash: string,
   amount: number = 0,
-  fee: number = 0.000002,
-  metadata?: Record<string, unknown>
+  fee: number = 0.000002
 ): Promise<string> {
   try {
-    const providerRequest = (provider as { request: (params: unknown) => Promise<{ hash: string }> }).request
+    const providerRequest = (
+      provider as { request: (params: unknown) => Promise<string> }
+    ).request;
 
     // Construct transaction object according to Stargazer's format
-    const transaction = {
-      receiver: receiver,
-      amount: amount,
-      fee: fee,
-      data: {
-        type: "ContractAnchor",
-        contractHash: contractHash,
-        ...(metadata ? { metadata } : {}),
-      },
+    // Transaction format: { source, destination, amount: Number, fee?: Number }
+    // Amount must be in lattice units (1 DAG = 1,000,000,000 lattice) as Number type
+    const minAmount = amount > 0 ? amount : 0.00000001; // Minimum amount if zero
+
+    // Convert DAG amount to lattice units (1 DAG = 1,000,000,000 lattice)
+    const LATICE_UNITS_PER_DAG = 1000000000;
+    const amountInLattice = Math.floor(minAmount * LATICE_UNITS_PER_DAG);
+
+    // Convert fee to lattice units as well
+    const feeInLattice = Math.floor(fee * LATICE_UNITS_PER_DAG);
+
+    // Build transaction object matching the Transaction type format
+    const transaction: {
+      source: string;
+      destination: string;
+      amount: number;
+      fee?: number;
+    } = {
+      source: source,
+      destination: receiver,
+      amount: amountInLattice, // Amount in lattice units as Number
+      fee: feeInLattice, // Fee in lattice units as Number (optional)
+    };
+
+    // Add data field if contract hash is provided
+    if (contractHash) {
+      (transaction as Record<string, unknown>).data = contractHash;
     }
 
-    console.log("Sending transaction via Stargazer:", transaction)
+    console.log("Sending transaction via Stargazer:", transaction);
 
     // Send transaction via Stargazer - it handles signing and broadcasting
     const response = await providerRequest({
       method: "dag_sendTransaction",
       params: [transaction],
-    })
+    });
 
-    if (!response || !response.hash) {
-      throw new Error("No transaction hash returned from Stargazer")
+    console.log("Transaction response:", response);
+
+    if (!response) {
+      throw new Error("No transaction hash returned from Stargazer");
     }
 
-    console.log("Transaction sent successfully. Hash:", response.hash)
-    return response.hash
+    console.log("Transaction sent successfully. Hash:", response);
+    return response;
   } catch (error) {
-    console.error("Failed to send transaction via Stargazer:", error)
+    console.error("Failed to send transaction via Stargazer:", error);
     throw new Error(
-      `Transaction failed: ${error instanceof Error ? error.message : "Unknown error"}`
-    )
+      `Transaction failed: ${
+        error instanceof Error ? error.message : "Unknown error"
+      }`
+    );
   }
 }

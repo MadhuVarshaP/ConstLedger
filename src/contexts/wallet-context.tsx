@@ -247,11 +247,10 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       const txHash = await sendTransactionViaStargazer(
         provider,
         account, // source: sender's DAG address
-        transaction.recipient, // destination: receiver's address
+        transaction.recipient, // receiver: destination address
         transaction.data, // contractHash
         transaction.amount,
-        0.000002, // Minimal fee for data transaction
-        networkType
+        0.000002 // Minimal fee for data transaction
       )
 
       return txHash

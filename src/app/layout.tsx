@@ -3,6 +3,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import Web3Provider from "@/components/providers/web3-provider";
 import { WalletProvider } from "@/contexts/wallet-context";
+import { ContractsProvider } from "@/contexts/contracts-context";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -30,7 +31,9 @@ export default function RootLayout({
         className={`${geistSans.variable} ${geistMono.variable} antialiased`}
       >
         <Web3Provider>
-          <WalletProvider>{children}</WalletProvider>
+          <WalletProvider>
+            <ContractsProvider>{children}</ContractsProvider>
+          </WalletProvider>
         </Web3Provider>
       </body>
     </html>
