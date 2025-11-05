@@ -21,6 +21,8 @@ export async function POST(request: NextRequest) {
     const paymentTerms = formData.get("paymentTerms") as string | null
     const pdfFile = formData.get("pdfFile") as File | null
     const pdfHash = formData.get("pdfHash") as string | null
+    const contractHash = formData.get("contractHash") as string | null
+    const onChainTxHash = formData.get("onChainTxHash") as string | null
 
     // Validate required fields
     if (!contractTitle || !partyAAddress || !partyBAddress || !effectiveDate) {
@@ -84,21 +86,30 @@ export async function POST(request: NextRequest) {
     // Save contract to database
     await saveContract(contract)
 
-    // Anchor CONTRACT_CREATED event to Hypergraph
+    // Use on-chain transaction hash if provided (from wallet signing)
+    // Otherwise, anchor event to Hypergraph via API
     let txHash: string
-    try {
-      txHash = await anchorEvent("CONTRACT_CREATED", {
-        contractId,
-        hash: computedHash,
-        parties: contract.parties,
-        fileCid: ipfsResult.cid,
-        status: contract.status,
-        metadata: contract.metadata,
-      })
-    } catch (error) {
-      console.error("Failed to anchor contract creation event:", error)
-      // Continue even if anchoring fails - contract is saved in DB
-      txHash = `MOCK-${Date.now()}`
+    if (onChainTxHash) {
+      // Transaction already signed and sent on-chain via wallet
+      txHash = onChainTxHash
+      console.log("Using on-chain transaction hash:", txHash)
+    } else {
+      // Fallback: Anchor event to Hypergraph via API (for backward compatibility)
+      try {
+        txHash = await anchorEvent("CONTRACT_CREATED", {
+          contractId,
+          hash: computedHash,
+          contractHash: contractHash || computedHash,
+          parties: contract.parties,
+          fileCid: ipfsResult.cid,
+          status: contract.status,
+          metadata: contract.metadata,
+        })
+      } catch (error) {
+        console.error("Failed to anchor contract creation event:", error)
+        // Continue even if anchoring fails - contract is saved in DB
+        txHash = `MOCK-${Date.now()}`
+      }
     }
 
     // Add event to contract
@@ -109,8 +120,10 @@ export async function POST(request: NextRequest) {
       payload: {
         contractId,
         hash: computedHash,
+        contractHash: contractHash || computedHash,
         parties: contract.parties,
         fileCid: ipfsResult.cid,
+        onChainTx: !!onChainTxHash,
       },
     })
 

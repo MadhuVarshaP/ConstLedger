@@ -118,30 +118,21 @@ export async function getTransactionStatus(
  * @param address - Constellation address to query
  * @param network - Network to use ("integrationnet" or "mainnet")
  * @returns Address lastRef information
+ * 
+ * Note: This function is kept for backward compatibility but delegates to constellation-transaction.ts
  */
 export async function getAddressLastRef(
   address: string,
   network: "integrationnet" | "mainnet" = "integrationnet"
 ): Promise<AddressLastRef> {
-  const baseUrl = network === "integrationnet" ? INTEGRATIONNET_L1_URL : MAINNET_L1_URL
-
-  try {
-    const axios = (await import("axios")).default
-
-    // Note: Adjust the endpoint path based on actual API documentation
-    // Common patterns: /address/:address/lastRef or /addresses/:address/lastRef
-    const response = await axios.get<AddressLastRef>(`${baseUrl}/address/${address}/lastRef`, {
-      headers: {
-        "Content-Type": "application/json",
-      },
-    })
-
-    return response.data
-  } catch (error) {
-    console.error("Failed to query address lastRef:", error)
-    throw new Error(
-      `Failed to query address lastRef: ${error instanceof Error ? error.message : "Unknown error"}`
-    )
+  // Use the implementation from constellation-transaction.ts
+  const { getAddressLastRef: getLastRef } = await import("./constellation-transaction")
+  const result = await getLastRef(address, network)
+  
+  // Convert to AddressLastRef format
+  return {
+    address,
+    lastRef: result.hash ? `${result.hash}:${result.ordinal}` : "",
   }
 }
 

@@ -16,6 +16,12 @@ interface WalletContextType {
   connect: () => Promise<void>
   disconnect: () => Promise<void>
   refreshBalance: () => Promise<void>
+  provider: unknown // Stargazer provider for transaction signing
+  signAndSendTransaction: (transaction: {
+    recipient: string
+    amount: number
+    data: string
+  }) => Promise<string> // Returns transaction hash
 }
 
 const WalletContext = createContext<WalletContextType | undefined>(undefined)
@@ -210,6 +216,55 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     }
   }
 
+  /**
+   * Sign and send transaction directly via Stargazer wallet
+   * Uses Stargazer's provider to sign and send the transaction on-chain
+   * No backend private key needed - Stargazer handles signing and broadcasting
+   */
+  const signAndSendTransaction = async (transaction: {
+    recipient: string
+    amount: number
+    data: string // Contract hash
+  }): Promise<string> => {
+    if (!stargazerWallet.active || !("provider" in stargazerWallet) || !stargazerWallet.provider) {
+      throw new Error("Wallet not connected")
+    }
+
+    if (!account) {
+      throw new Error("Wallet account not available")
+    }
+
+    const provider = stargazerWallet.provider
+
+    try {
+      // Use Stargazer's direct transaction sending method
+      // Stargazer handles signing and broadcasting automatically
+      const { sendTransactionViaStargazer } = await import("@/lib/transaction-signer")
+      
+      // Determine network from chainId
+      const networkType = chainId && isIntegrationNet(chainId) ? "integrationnet" : "mainnet"
+      
+      const txHash = await sendTransactionViaStargazer(
+        provider,
+        account, // source: sender's DAG address
+        transaction.recipient, // destination: receiver's address
+        transaction.data, // contractHash
+        transaction.amount,
+        0.000002, // Minimal fee for data transaction
+        networkType
+      )
+
+      return txHash
+    } catch (error) {
+      console.error("Failed to sign and send transaction:", error)
+      throw new Error(
+        `Transaction failed: ${error instanceof Error ? error.message : "Unknown error"}`
+      )
+    }
+  }
+
+  const provider = stargazerWallet.active && "provider" in stargazerWallet ? stargazerWallet.provider : undefined
+
   const value: WalletContextType = {
     account,
     chainId,
@@ -222,6 +277,8 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     connect,
     disconnect,
     refreshBalance: fetchBalance,
+    provider,
+    signAndSendTransaction,
   }
 
   return <WalletContext.Provider value={value}>{children}</WalletContext.Provider>

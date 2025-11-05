@@ -9,6 +9,8 @@ import { Dispatch, SetStateAction } from "react"
 import type { PageType } from "@/app/page"
 import { useWallet } from "@/contexts/wallet-context"
 import { X, Upload, FileText, CheckCircle2 } from "lucide-react"
+import { generateContractHash, createContractDataObject } from "@/lib/contract-hash"
+import { getNetworkConfig } from "@/lib/constellation-config"
 
 interface CreateContractProps {
   onNavigate: Dispatch<SetStateAction<PageType>>
@@ -16,7 +18,7 @@ interface CreateContractProps {
 
 export default function CreateContract({ onNavigate }: CreateContractProps) {
   const walletData = useWallet()
-  const { account, formatAddress, isConnected } = walletData
+  const { account, formatAddress, isConnected, signAndSendTransaction, chainId } = walletData
   const [contractTitle, setContractTitle] = useState("")
   const [partyBAddress, setPartyBAddress] = useState("")
   const [effectiveDate, setEffectiveDate] = useState("")
@@ -27,6 +29,7 @@ export default function CreateContract({ onNavigate }: CreateContractProps) {
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [showModal, setShowModal] = useState(false)
   const [txHash, setTxHash] = useState<string | null>(null)
+  const [blockExplorerUrl, setBlockExplorerUrl] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   // Debug logging
@@ -86,10 +89,53 @@ export default function CreateContract({ onNavigate }: CreateContractProps) {
       return
     }
 
+    if (!isConnected || !signAndSendTransaction) {
+      alert("Please connect your wallet to sign and submit the contract")
+      return
+    }
+
     setIsSubmitting(true)
 
     try {
-      // Create FormData to send file
+      // Step 1: Create contract data object
+      const contractData = createContractDataObject(
+        account,
+        partyBAddress,
+        contractTitle,
+        effectiveDate,
+        deliverables.filter((d) => d.trim() !== ""),
+        paymentTerms || undefined,
+        pdfHash
+      )
+
+      // Step 2: Generate contract hash
+      const contractHash = await generateContractHash(contractData)
+      console.log("Contract Hash:", contractHash)
+
+      // Step 3: Sign and send transaction on-chain using Stargazer wallet
+      let onChainTxHash: string
+      let blockExplorerUrl: string | null = null
+      try {
+        onChainTxHash = await signAndSendTransaction({
+          recipient: partyBAddress,
+          amount: 0, // No DAG transfer, just data anchoring
+          data: contractHash,
+        })
+        console.log("On-chain Transaction Hash:", onChainTxHash)
+        
+        // Generate block explorer URL based on network
+        const networkConfig = getNetworkConfig(chainId)
+        if (networkConfig && onChainTxHash) {
+          blockExplorerUrl = `${networkConfig.blockExplorerUrl}/transaction/${onChainTxHash}`
+        }
+      } catch (error) {
+        console.error("Failed to send transaction on-chain:", error)
+        throw new Error(
+          `Failed to anchor contract on-chain: ${error instanceof Error ? error.message : "Unknown error"}`
+        )
+      }
+
+      // Step 4: Send contract data to backend API (with file upload)
       const formData = new FormData()
       formData.append("title", contractTitle)
       formData.append("partyA", account)
@@ -101,6 +147,8 @@ export default function CreateContract({ onNavigate }: CreateContractProps) {
       }
       formData.append("pdfFile", pdfFile)
       formData.append("pdfHash", pdfHash)
+      formData.append("contractHash", contractHash)
+      formData.append("onChainTxHash", onChainTxHash)
 
       const response = await fetch("/api/contracts", {
         method: "POST",
@@ -112,12 +160,15 @@ export default function CreateContract({ onNavigate }: CreateContractProps) {
         throw new Error(errorData.error || "Failed to submit contract")
       }
 
-      const data = await response.json()
-      setTxHash(data.txHash)
+      // Contract saved successfully - use the transaction hash from Stargazer (on-chain transaction)
+      setTxHash(onChainTxHash)
+      setBlockExplorerUrl(blockExplorerUrl)
       setShowModal(true)
     } catch (error) {
       console.error("Error submitting contract:", error)
-      alert("Failed to submit contract. Please try again.")
+      alert(
+        `Failed to submit contract: ${error instanceof Error ? error.message : "Unknown error"}`
+      )
     } finally {
       setIsSubmitting(false)
     }
@@ -162,8 +213,8 @@ export default function CreateContract({ onNavigate }: CreateContractProps) {
                   Please connect your wallet in the sidebar
                 </p>
               )}
-            </div>
-            <div>
+          </div>
+          <div>
               <label className="block text-sm font-medium text-foreground mb-2">
                 Party B (Partner Address) <span className="text-destructive">*</span>
               </label>
@@ -339,10 +390,52 @@ export default function CreateContract({ onNavigate }: CreateContractProps) {
         <Button variant="outline" onClick={() => onNavigate("dashboard")}>
           Cancel
         </Button>
-      </div>
+        </div>
 
       {/* Confirmation Modal */}
       {showModal && txHash && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
+          <Card className="p-6 max-w-md w-full mx-4">
+            <div className="flex items-center gap-2 mb-4">
+              <CheckCircle2 className="w-6 h-6 text-green-600" />
+              <h3 className="text-lg font-semibold text-foreground">Contract Created Successfully!</h3>
+            </div>
+            <div className="space-y-4">
+              <div>
+                <p className="text-sm text-muted-foreground mb-1">Transaction Hash:</p>
+                <p className="text-xs font-mono text-foreground break-all bg-muted/50 p-2 rounded">
+                  {txHash}
+                </p>
+              </div>
+              {blockExplorerUrl && (
+                <div>
+                  <p className="text-sm text-muted-foreground mb-2">Verify on Block Explorer:</p>
+                  <a
+                    href={blockExplorerUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-sm text-blue-600 hover:underline break-all"
+                  >
+                    {blockExplorerUrl}
+                  </a>
+                </div>
+              )}
+              <Button
+                onClick={() => {
+                  setShowModal(false)
+                  onNavigate("dashboard")
+                }}
+                className="w-full"
+              >
+                Go to Dashboard
+              </Button>
+            </div>
+          </Card>
+        </div>
+      )}
+      
+      {/* Old Modal - keeping for reference but commented */}
+      {false && showModal && txHash && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
           <Card className="p-8 max-w-md w-full mx-4 space-y-4">
             <div className="flex items-center gap-3">
@@ -356,7 +449,7 @@ export default function CreateContract({ onNavigate }: CreateContractProps) {
                 <p className="text-xs font-mono text-foreground break-all">{txHash}</p>
               </div>
             </div>
-            <div className="flex gap-4">
+        <div className="flex gap-4">
               <Button onClick={() => {
                 setShowModal(false)
                 onNavigate("dashboard")
